@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 520" width="1040" height="520" role="img" aria-label="Animated request flow through the service">
+  <defs>
+    <marker id="arrowFlow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowErr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#f59e0b"/>
+    </marker>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.35"/>
+    </filter>
+    <style>
+      .box { filter: url(#softShadow); }
+      .title { font: 700 16px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+      .label { font: 600 12.5px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+      .mono  { font: 500 11px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; fill: #e2e8f0; }
+      .hint  { font: 500 11px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #cbd5e1; }
+      .divider { stroke: #ffffff; stroke-opacity: 0.25; stroke-width: 1; }
+
+      /* Marching-dash flow: the dashes move along the path direction */
+      @keyframes dashflow { to { stroke-dashoffset: -64; } }
+      .flow      { stroke: #38bdf8; stroke-width: 3; fill: none; stroke-linecap: round;
+                   stroke-dasharray: 10 8; animation: dashflow 1.1s linear infinite; }
+      .flow-slow { stroke: #38bdf8; stroke-width: 3; fill: none; stroke-linecap: round;
+                   stroke-dasharray: 10 8; animation: dashflow 1.5s linear infinite; }
+      .err       { stroke: #f59e0b; stroke-width: 2.5; fill: none; stroke-linecap: round;
+                   stroke-dasharray: 7 9; animation: dashflow 1.4s linear infinite; }
+
+      /* Gentle breathing pulse on node borders */
+      @keyframes pulse { 0%,100% { stroke-opacity: 0.9; } 50% { stroke-opacity: 0.4; } }
+      .ring { animation: pulse 2.4s ease-in-out infinite; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .flow, .flow-slow, .err, .ring { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <!-- Client -->
+  <g class="box">
+    <rect x="30" y="210" width="150" height="100" rx="14" fill="#0f766e" stroke="#134e4a" stroke-width="2" class="ring"/>
+    <text x="105" y="252" text-anchor="middle" class="title">Client</text>
+    <text x="105" y="274" text-anchor="middle" class="hint">curl · script · Postman</text>
+    <text x="105" y="292" text-anchor="middle" class="mono">HTTP request</text>
+  </g>
+
+  <!-- Controllers -->
+  <g class="box">
+    <rect x="260" y="150" width="190" height="220" rx="14" fill="#1d4ed8" stroke="#1e3a8a" stroke-width="2" class="ring"/>
+    <text x="355" y="182" text-anchor="middle" class="title">Controllers</text>
+    <line x1="284" y1="198" x2="426" y2="198" class="divider"/>
+    <text x="355" y="224" text-anchor="middle" class="label">TenantController</text>
+    <text x="355" y="244" text-anchor="middle" class="mono">POST /api/tenants/register</text>
+    <text x="355" y="292" text-anchor="middle" class="label">UsageController</text>
+    <text x="355" y="312" text-anchor="middle" class="mono">POST /api/usage/track</text>
+    <text x="355" y="346" text-anchor="middle" class="hint">validate · forward params</text>
+  </g>
+
+  <!-- Services -->
+  <g class="box">
+    <rect x="530" y="150" width="190" height="220" rx="14" fill="#7c3aed" stroke="#4c1d95" stroke-width="2" class="ring"/>
+    <text x="625" y="182" text-anchor="middle" class="title">Services</text>
+    <line x1="554" y1="198" x2="696" y2="198" class="divider"/>
+    <text x="625" y="224" text-anchor="middle" class="label">TenantService</text>
+    <text x="625" y="244" text-anchor="middle" class="mono">registerTenant()</text>
+    <text x="625" y="292" text-anchor="middle" class="label">UsageService</text>
+    <text x="625" y="312" text-anchor="middle" class="mono">trackUsage()</text>
+    <text x="625" y="346" text-anchor="middle" class="hint">one transaction · enforce apiLimit</text>
+  </g>
+
+  <!-- PostgreSQL -->
+  <g class="box">
+    <rect x="800" y="150" width="200" height="220" rx="14" fill="#be185d" stroke="#831843" stroke-width="2" class="ring"/>
+    <text x="900" y="182" text-anchor="middle" class="title">PostgreSQL</text>
+    <line x1="824" y1="198" x2="976" y2="198" class="divider"/>
+    <text x="900" y="226" text-anchor="middle" class="mono">tenants</text>
+    <text x="900" y="248" text-anchor="middle" class="mono">subscription_plans</text>
+    <text x="900" y="270" text-anchor="middle" class="mono">subscriptions</text>
+    <text x="900" y="292" text-anchor="middle" class="mono">usage_records</text>
+    <text x="900" y="340" text-anchor="middle" class="hint">via Spring Data JPA</text>
+  </g>
+
+  <!-- Exception handler -->
+  <g class="box">
+    <rect x="530" y="400" width="190" height="90" rx="14" fill="#b45309" stroke="#7c2d12" stroke-width="2" class="ring"/>
+    <text x="625" y="435" text-anchor="middle" class="title">GlobalExceptionHandler</text>
+    <text x="625" y="460" text-anchor="middle" class="mono">400 Bad Request · 429 Quota</text>
+  </g>
+
+  <!-- Flow arrows (animated marching dashes) -->
+  <path class="flow" d="M180,260 L258,260" marker-end="url(#arrowFlow)"/>
+  <path class="flow" d="M450,260 L528,260" marker-end="url(#arrowFlow)"/>
+  <path class="flow-slow" d="M720,260 L798,260" marker-end="url(#arrowFlow)"/>
+
+  <!-- Exceptions down to the handler -->
+  <path class="err" d="M625,370 L625,398" marker-end="url(#arrowErr)"/>
+  <!-- Error response back to the client -->
+  <path class="err" d="M530,445 C 320,505 70,470 106,312" marker-end="url(#arrowErr)"/>
+
+  <!-- Edge labels -->
+  <text x="219" y="248" text-anchor="middle" class="hint">params</text>
+  <text x="489" y="248" text-anchor="middle" class="hint">rules</text>
+  <text x="759" y="248" text-anchor="middle" class="hint">JPA</text>
+  <text x="648" y="388" text-anchor="start" class="hint">exception</text>
+  <text x="300" y="470" text-anchor="middle" class="hint">429 / 400 response</text>
+</svg>

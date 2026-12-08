@@ -1,5 +1,16 @@
 # Multi-Tenant SaaS Usage & Quota Engine
 
+<p align="center">
+  <a href="https://github.com/Saivarshithgithub/Multi-Tenant-SaaS-Subscription-Billing-Engine/actions/workflows/ci.yml">
+    <img alt="CI status" src="https://github.com/Saivarshithgithub/Multi-Tenant-SaaS-Subscription-Billing-Engine/actions/workflows/ci.yml/badge.svg">
+  </a>
+  <img alt="Java 25" src="https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white">
+  <img alt="Spring Boot 4.1.2" src="https://img.shields.io/badge/Spring%20Boot-4.1.2-6DB33F?logo=springboot&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
+  <img alt="Last commit" src="https://img.shields.io/github/last-commit/Saivarshithgithub/Multi-Tenant-SaaS-Subscription-Billing-Engine?logo=git&logoColor=white">
+  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
+</p>
+
 A Spring Boot service that turns "unlimited API access" into a billable, enforced limit.
 
 Register a tenant, attach a plan, record usage against it. The moment a tenant crosses its allowance, the request is rejected with **HTTP 429** and nothing is written. That's the whole product in three verbs: **register, meter, enforce.**
@@ -126,58 +137,11 @@ Usage is cumulative across every stored row. The subscription's `endDate` is wri
 
 Controllers forward parameters and nothing else. Services own the rules and the transaction boundary. Repositories speak to PostgreSQL through Spring Data JPA. A `@RestControllerAdvice` turns domain exceptions into HTTP.
 
-```mermaid
-flowchart TB
-    client["Client<br/>curl, script, or Postman"]
+<p align="center">
+  <img src="assets/flow.svg" alt="Animated request flow: client → controllers → services → PostgreSQL, with failures routed to GlobalExceptionHandler" width="100%">
+</p>
 
-    subgraph app["Spring Boot application · :8080"]
-        direction TB
-        tc["TenantController<br/>POST /api/tenants/register"]
-        uc["UsageController<br/>POST /api/usage/track"]
-        ctx["TenantContext<br/>ThreadLocal holder"]
-        ts["TenantService<br/>one transaction"]
-        us["UsageService<br/>sum usage, enforce limit"]
-        eh["GlobalExceptionHandler<br/>400 and 429 JSON"]
-    end
-
-    subgraph db["PostgreSQL · saasdb"]
-        direction TB
-        tenants[("tenants")]
-        plans[("subscription_plans")]
-        subs[("subscriptions")]
-        usage[("usage_records")]
-    end
-
-    client -->|"name, subdomain, planName"| tc
-    client -->|"tenantId, metricName, quantity"| uc
-    tc --> ts
-    uc --> us
-    us -.-> eh
-    ts -.-> eh
-    ctx -.-> us
-
-    ts --> tenants
-    ts --> plans
-    ts --> subs
-    us --> subs
-    us --> usage
-    subs --> plans
-    subs --> tenants
-
-    classDef client fill:#0f766e,stroke:#134e4a,color:#ffffff
-    classDef api fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff
-    classDef domain fill:#7c3aed,stroke:#4c1d95,color:#ffffff
-    classDef error fill:#b45309,stroke:#7c2d12,color:#ffffff
-    classDef context fill:#0369a1,stroke:#0c4a6e,color:#ffffff
-    classDef table fill:#be185d,stroke:#831843,color:#ffffff
-
-    class client client
-    class tc,uc api
-    class ts,us domain
-    class eh error
-    class ctx context
-    class tenants,plans,subs,usage table
-```
+The animated arrows trace the hot path: a request enters through a controller, a service runs the rules inside one transaction, and persistence lands in PostgreSQL. When a rule fails, `GlobalExceptionHandler` answers with `400` or `429`. `TenantContext` (a `ThreadLocal`) is wired for tenant resolution but not yet populated by a filter.
 
 ### Anatomy of a usage call
 
@@ -278,6 +242,18 @@ A few decisions worth being explicit about — the kind that matter once this gr
 ---
 
 ## Tech stack
+
+<p align="center">
+  <img alt="Java 25" src="https://img.shields.io/badge/Java-25-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white">
+  <img alt="Spring Boot 4.1.2" src="https://img.shields.io/badge/Spring%20Boot-4.1.2-6DB33F?style=for-the-badge&logo=springboot&logoColor=white">
+  <img alt="Spring Data JPA" src="https://img.shields.io/badge/Spring%20Data-JPA-6DB33F?style=for-the-badge&logo=spring&logoColor=white">
+  <img alt="Hibernate" src="https://img.shields.io/badge/Hibernate-ORM-59666C?style=for-the-badge&logo=hibernate&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white">
+  <img alt="Redis" src="https://img.shields.io/badge/Redis-optional-DC382D?style=for-the-badge&logo=redis&logoColor=white">
+  <img alt="Apache Maven" src="https://img.shields.io/badge/Maven-build-C71A36?style=for-the-badge&logo=apachemaven&logoColor=white">
+  <img alt="Lombok" src="https://img.shields.io/badge/Lombok-boilerplate-BC4521?style=for-the-badge">
+  <img alt="JUnit 5" src="https://img.shields.io/badge/JUnit-5-25A162?style=for-the-badge&logo=junit5&logoColor=white">
+</p>
 
 | Piece | Choice |
 |---|---|
