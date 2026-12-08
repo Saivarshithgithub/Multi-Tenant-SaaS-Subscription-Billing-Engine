@@ -1,70 +1,115 @@
-# Multi-Tenant SaaS Usage and Quota Service
+# Multi-Tenant SaaS Usage & Quota Engine
 
-A Spring Boot service that registers a customer as a tenant, attaches a subscription plan, and records API usage against that plan’s limit. When a tenant would go past the limit, the call is rejected with **HTTP 429**.
+A Spring Boot service that turns "unlimited API access" into a billable, enforced limit.
 
-This is the metering core of a SaaS product: who the customer is, which plan they pay for, how much they have used, and when to stop them.
+Register a tenant, attach a plan, record usage against it. The moment a tenant crosses its allowance, the request is rejected with **HTTP 429** and nothing is written. That's the whole product in three verbs: **register, meter, enforce.**
 
-## Why this project exists
+This is the metering core of a SaaS billing system — the part that knows who the customer is, what they pay for, how much they've consumed, and exactly when to say *no*.
 
-A SaaS product sells the same software to many customers. Each customer is a **tenant**. Tenants do not all pay for the same capacity. A smaller plan might allow 1,000 API calls. A larger plan allows more. If the platform never checks that number, every tenant can consume unlimited capacity and the plan on the invoice is meaningless.
+---
 
-This service is the place that decision lives.
+## The problem
 
-- **Register** creates the tenant and an active subscription in one database transaction.
-- **Track** adds a usage event only when the subscription is active and the new quantity still fits inside `apiLimit`.
-- **Reject** returns 429 when the next event would pass the limit, and it does not write that event.
+Every SaaS sells the same product to many customers. Each customer is a **tenant**. They don't all buy the same capacity: one plan allows 1,000 API calls, another allows 100,000.
 
-The two HTTP endpoints are the contract. Postman is a convenient way to call them while building. The behavior that matters is the quota rule in `UsageService`, not the tool used to send the request.
+If the platform never checks that number, the limit on the invoice is a lie and the largest tenant silently consumes the infrastructure everyone else pays for. The quota check isn't a feature — it's the reason pricing works at all.
 
-## What it does
+This service is where that decision lives.
 
-### Register a tenant
+---
 
-`POST /api/tenants/register`
+## The three rules
 
-| Query parameter | Meaning |
+| Verb | Endpoint | Behavior |
+|---|---|---|
+| **Register** | `POST /api/tenants/register` | Creates the tenant and an active subscription in one transaction. |
+| **Meter** | `POST /api/usage/track` | Records a usage event only if the subscription is active **and** the new total fits inside the plan's `apiLimit`. |
+| **Enforce** | — | Returns `429` when the next event would breach the limit, and writes nothing. |
+
+The HTTP endpoints are the contract. The behavior that matters lives in `UsageService`, not in the tool you use to call it.
+
+---
+
+## Quick start
+
+**Requirements:** JDK 25 and PostgreSQL on `localhost:5432`. Maven is not required — use the wrapper.
+
+```bash
+# 1. Create the database
+psql -U postgres -c "CREATE DATABASE saasdb;"
+
+# 2. Point the app at your Postgres credentials via environment variables
+#    PowerShell:  $env:DB_PASSWORD = "your-local-password"
+#    bash:        export DB_PASSWORD="your-local-password"
+
+# 3. Run it
+./mvnw spring-boot:run          # Linux / macOS
+mvnw.cmd spring-boot:run        # Windows
+```
+
+The app listens on **:8080** and creates its tables on first boot (`ddl-auto=update`).
+
+### Walk through the happy path
+
+```bash
+# Register a tenant — returns the tenant, including its `id`
+curl -X POST "http://localhost:8080/api/tenants/register?name=Acme%20Inc&subdomain=acme&planName=PRO"
+
+# Record usage under the limit
+curl -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=10"
+
+# Hit the ceiling — first call succeeds, second is rejected with 429
+curl -i -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=1000"
+curl -i -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=1"
+```
+
+The first plan you register with is created on the fly at **$29.99/mo with a 1,000-call limit**. Registering the same `planName` again reuses it. Registering the same `subdomain` twice fails — it's a unique column.
+
+---
+
+## API reference
+
+### `POST /api/tenants/register`
+
+| Query param | Meaning |
 |---|---|
-| `name` | Display name of the customer |
-| `subdomain` | Unique key for the tenant, for example `acme` |
-| `planName` | Plan to attach, for example `PRO` |
+| `name` | Customer display name |
+| `subdomain` | Unique tenant key, e.g. `acme` |
+| `planName` | Plan to attach, e.g. `PRO` |
 
-`TenantService.registerTenant` runs in a single transaction:
+Runs in a single transaction:
 
-1. Insert a row in `tenants` with status `ACTIVE`. `subdomain` is unique.
-2. Load `subscription_plans` by `planName`. If that plan does not exist yet, create it with monthly price `29.99` and `apiLimit` `1000`.
-3. Insert a row in `subscriptions` for that tenant and plan, status `ACTIVE`, starting now and ending one month later.
+1. Insert into `tenants` with status `ACTIVE`. `subdomain` is unique.
+2. Load `subscription_plans` by `planName`; create it at `29.99 / 1000` if absent.
+3. Insert a `subscriptions` row for that tenant + plan, `ACTIVE`, starting now, ending one month out.
 
-The response is the saved tenant: `id`, `name`, `subdomain`, `status`, `createdAt`. Later usage calls use that `id` as `tenantId`.
+Response is the saved tenant (`id`, `name`, `subdomain`, `status`, `createdAt`). Use `id` as `tenantId` for usage calls.
 
-### Track usage
+### `POST /api/usage/track`
 
-`POST /api/usage/track`
-
-| Query parameter | Meaning |
+| Query param | Meaning |
 |---|---|
 | `tenantId` | Id returned by registration |
-| `metricName` | What was consumed, for example `API_CALLS` |
-| `quantity` | How many units this event adds |
+| `metricName` | What was consumed, e.g. `API_CALLS` |
+| `quantity` | Units added by this event |
 
-`UsageService.trackUsage` runs in a single transaction:
+Runs in a single transaction:
 
-1. Load the subscription for `tenantId`. No subscription, or a status other than `ACTIVE`, becomes HTTP 400.
-2. Load that tenant’s usage rows and sum `quantity`.
-3. If `totalUsed + quantity` is greater than the plan’s `apiLimit`, throw `QuotaExceededException`. Nothing is saved. The response is HTTP 429.
-4. Otherwise insert one row in `usage_records` and return it.
+1. Load the subscription for `tenantId`. Missing or non-`ACTIVE` → **400**.
+2. Sum the tenant's existing usage.
+3. If `total + quantity > apiLimit` → throw `QuotaExceededException`. **Nothing is saved. 429.**
+4. Otherwise insert one `usage_records` row and return it.
 
-Usage is cumulative for the tenant across every stored row. `subscriptions.endDate` is written at registration and is not read during the check.
+Usage is cumulative across every stored row. The subscription's `endDate` is written at registration but not consulted during the check — the limit is what binds, not the calendar.
 
 ### Errors
 
-`GlobalExceptionHandler` turns failures into JSON:
+`GlobalExceptionHandler` maps failures to JSON:
 
-| Situation | HTTP status | `error` field |
+| Situation | Status | `error` field |
 |---|---|---|
-| Adding this quantity would pass `apiLimit` | 429 | `Quota Exceeded` |
-| Any other `RuntimeException` (missing subscription, inactive subscription) | 400 | `Bad Request` |
-
-A 429 body looks like:
+| New quantity would exceed `apiLimit` | `429` | `Quota Exceeded` |
+| Any other `RuntimeException` (no subscription, inactive) | `400` | `Bad Request` |
 
 ```json
 {
@@ -75,19 +120,17 @@ A 429 body looks like:
 }
 ```
 
+---
+
 ## Architecture
 
-The browser, a script, or Postman calls the Spring MVC controllers. Controllers only forward parameters. Services own the rules and the transaction. Repositories talk to PostgreSQL through Spring Data JPA. Quota failures are mapped to HTTP by the exception handler.
-
-`TenantContext` is a `ThreadLocal` for the tenant id of the current request, with a `clear()` method so a pooled thread cannot keep another tenant’s id. The endpoints in this version pass `tenantId` as a query parameter. No filter writes `TenantContext` yet.
-
-Redis is on the classpath through the Spring AI Redis vector-store starter. Vector-store auto-configuration is turned off in `application.properties`. Quota checks use PostgreSQL, not Redis.
+Controllers forward parameters and nothing else. Services own the rules and the transaction boundary. Repositories speak to PostgreSQL through Spring Data JPA. A `@RestControllerAdvice` turns domain exceptions into HTTP.
 
 ```mermaid
 flowchart TB
     client["Client<br/>curl, script, or Postman"]
 
-    subgraph app["Spring Boot application · port 8080"]
+    subgraph app["Spring Boot application · :8080"]
         direction TB
         tc["TenantController<br/>POST /api/tenants/register"]
         uc["UsageController<br/>POST /api/usage/track"]
@@ -97,7 +140,7 @@ flowchart TB
         eh["GlobalExceptionHandler<br/>400 and 429 JSON"]
     end
 
-    subgraph db["PostgreSQL · database saasdb"]
+    subgraph db["PostgreSQL · saasdb"]
         direction TB
         tenants[("tenants")]
         plans[("subscription_plans")]
@@ -136,7 +179,7 @@ flowchart TB
     class tenants,plans,subs,usage table
 ```
 
-### Request path for a usage call
+### Anatomy of a usage call
 
 ```mermaid
 sequenceDiagram
@@ -168,48 +211,7 @@ sequenceDiagram
     end
 ```
 
-## Tech stack
-
-| Piece | Version / choice |
-|---|---|
-| Java | 25 |
-| Spring Boot | 4.1.2 |
-| Web | `spring-boot-starter-webmvc` |
-| Persistence | Spring Data JPA, Hibernate `ddl-auto=update` |
-| Database | PostgreSQL (`saasdb` on `localhost:5432`) |
-| Validation library | On the classpath; endpoints currently use query parameters |
-| Boilerplate | Lombok |
-| Build | Maven Wrapper (`mvnw`, `mvnw.cmd`) |
-
-H2 is a test/runtime dependency. The running configuration points at PostgreSQL.
-
-## Project layout
-
-```text
-src/main/java/com/example/demo
-├── DemoApplication.java
-├── context/TenantContext.java
-├── controller
-│   ├── TenantController.java
-│   └── UsageController.java
-├── service
-│   ├── TenantService.java
-│   └── UsageService.java
-├── repository
-│   ├── TenantRepository.java
-│   ├── SubscriptionPlanRepository.java
-│   ├── SubscriptionRepository.java
-│   └── UsageRecordRepository.java
-├── entity
-│   ├── Tenant.java
-│   ├── SubscriptionPlan.java
-│   ├── Subscription.java
-│   └── UsageRecord.java
-└── exception
-    ├── QuotaExceededException.java
-    └── GlobalExceptionHandler.java
-src/main/resources/application.properties
-```
+---
 
 ## Data model
 
@@ -254,123 +256,104 @@ erDiagram
 
 | Table | What a row means |
 |---|---|
-| `tenants` | One customer. `subdomain` cannot repeat. Status starts as `ACTIVE`. `createdAt` is set on insert. |
-| `subscription_plans` | A sellable plan: name, monthly price, and the numeric API allowance. |
+| `tenants` | One customer. `subdomain` is unique. Starts `ACTIVE`; `createdAt` set on insert. |
+| `subscription_plans` | A sellable plan: name, monthly price, numeric API allowance. |
 | `subscriptions` | The plan assigned to one tenant, with status and a start/end window. |
-| `usage_records` | One consumption event. `tenantId` is stored as a number. `recordedAt` is set on insert. |
+| `usage_records` | A single consumption event. `tenantId` stored as a number; `recordedAt` set on insert. |
 
-Hibernate creates and updates these tables on startup because `spring.jpa.hibernate.ddl-auto=update`.
+Hibernate creates and updates these tables on startup.
 
-## Run it locally
+---
 
-### What you need
+## Design notes
 
-- JDK 25
-- PostgreSQL listening on `localhost:5432`
-- This repository
+A few decisions worth being explicit about — the kind that matter once this grows up.
 
-Maven does not have to be installed globally. Use `./mvnw` on Linux and macOS, or `mvnw.cmd` on Windows.
+- **The check is transactional.** Quota validation and insertion share one transaction, so a request that fails validation can never leave a partial write behind.
+- **The limit is cumulative, not per-request.** Every event for a tenant is summed and compared to `apiLimit`. No rollups, no caching — at this scale, correctness beats cleverness.
+- **`TenantContext` is wired but not yet trusted.** It's a `ThreadLocal` with a `clear()` method to prevent cross-request bleed on pooled threads. Today the tenant id comes from a query parameter; a future filter will resolve it from the request itself and populate this context.
+- **Redis is present but not on the critical path.** It arrives transitively with the Spring AI vector-store starter. Its auto-configuration is excluded in `application.properties`. Quota state lives in PostgreSQL — deliberately.
+- **`ddl-auto=update` is a development convenience, not a production strategy.** For real deployments, swap this for Flyway or Liquibase and versioned migrations.
 
-### 1. Create the database
+---
 
-In `psql`, as a user that can create databases:
+## Tech stack
 
-```sql
-CREATE DATABASE saasdb;
+| Piece | Choice |
+|---|---|
+| Language | Java 25 |
+| Framework | Spring Boot 4.1.2 |
+| Web | `spring-boot-starter-webmvc` |
+| Persistence | Spring Data JPA / Hibernate (`ddl-auto=update`) |
+| Database | PostgreSQL (`saasdb` on `localhost:5432`) |
+| Boilerplate | Lombok |
+| Extras | Spring AI Redis vector store (disabled), H2 (runtime) |
+| Build | Maven Wrapper (`mvnw`, `mvnw.cmd`) |
+
+---
+
+## Project layout
+
+```text
+src/main/java/com/example/demo
+├── DemoApplication.java
+├── context/TenantContext.java
+├── controller
+│   ├── TenantController.java
+│   └── UsageController.java
+├── service
+│   ├── TenantService.java
+│   └── UsageService.java
+├── repository
+│   ├── TenantRepository.java
+│   ├── SubscriptionPlanRepository.java
+│   ├── SubscriptionRepository.java
+│   └── UsageRecordRepository.java
+├── entity
+│   ├── Tenant.java
+│   ├── SubscriptionPlan.java
+│   ├── Subscription.java
+│   └── UsageRecord.java
+└── exception
+    ├── QuotaExceededException.java
+    └── GlobalExceptionHandler.java
+src/main/resources/application.properties
 ```
 
-The app expects user `postgres` on port `5432`. Set that user’s password to the value of `spring.datasource.password` in `src/main/resources/application.properties`, or change the properties to match your local user and password.
+---
 
-Keep that password out of git history when this repository is published. Prefer environment-specific configuration over a shared password in the file.
+## Configuration
 
-### 2. Confirm the datasource
-
-`src/main/resources/application.properties` is the file the app reads:
+`src/main/resources/application.properties`:
 
 ```properties
 server.port=8080
+
 spring.datasource.url=jdbc:postgresql://localhost:5432/saasdb
-spring.datasource.username=postgres
-spring.datasource.password=<your-local-password>
+spring.datasource.username=${DB_USERNAME:postgres}
+spring.datasource.password=${DB_PASSWORD:}
+spring.datasource.driver-class-name=org.postgresql.Driver
+
 spring.jpa.hibernate.ddl-auto=update
+spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
+spring.jpa.show-sql=true
+
+spring.data.redis.host=localhost
+spring.data.redis.port=6379
+spring.autoconfigure.exclude=org.springframework.ai.vectorstore.redis.autoconfigure.RedisVectorStoreAutoConfiguration
 ```
 
-Leave the Redis vector-store exclude line as it is. Quota storage is PostgreSQL.
+| Property | Role |
+|---|---|
+| `server.port` | HTTP port (`8080`) |
+| `spring.datasource.*` | PostgreSQL connection; username/password read from `DB_USERNAME` / `DB_PASSWORD` |
+| `spring.jpa.hibernate.ddl-auto` | `update` — aligns tables with entities |
+| `spring.jpa.show-sql` | Prints SQL during development |
+| `spring.autoconfigure.exclude` | Disables Redis vector-store auto-configuration |
 
-### 3. Start the application
+> **No secrets in the repo.** Database credentials are injected from `DB_USERNAME` (default `postgres`) and `DB_PASSWORD`. Never commit a real password — if one ever lands in history, rotate it.
 
-From the project root (`demo/`):
-
-```bash
-./mvnw spring-boot:run
-```
-
-On Windows:
-
-```bat
-mvnw.cmd spring-boot:run
-```
-
-Wait until the log shows the app listening on port **8080**. The first startup creates the four tables.
-
-### 4. Register a tenant
-
-```bash
-curl -X POST "http://localhost:8080/api/tenants/register?name=Acme%20Inc&subdomain=acme&planName=PRO"
-```
-
-Example response:
-
-```json
-{
-  "id": 1,
-  "name": "Acme Inc",
-  "subdomain": "acme",
-  "status": "ACTIVE",
-  "createdAt": "2026-10-27T11:05:00"
-}
-```
-
-Use the returned `id` in the next call. Registering the same `subdomain` again fails because of the unique column.
-
-The first time you use a `planName`, the service also inserts that plan at price `29.99` with limit `1000`. A later registration with the same `planName` reuses that plan.
-
-### 5. Record usage under the limit
-
-```bash
-curl -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=10"
-```
-
-Example response:
-
-```json
-{
-  "id": 1,
-  "tenantId": 1,
-  "metricName": "API_CALLS",
-  "quantity": 10,
-  "recordedAt": "2026-10-27T11:06:00"
-}
-```
-
-### 6. Cross the limit and read the 429
-
-With the default plan, the tenant can record quantities that sum to 1000. The next unit is rejected.
-
-```bash
-curl -i -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=1000"
-curl -i -X POST "http://localhost:8080/api/usage/track?tenantId=1&metricName=API_CALLS&quantity=1"
-```
-
-The first call returns **200** when no earlier usage exists. The second returns **429** and does not add a row.
-
-### 7. Call it with an unknown tenant
-
-```bash
-curl -i -X POST "http://localhost:8080/api/usage/track?tenantId=999&metricName=API_CALLS&quantity=1"
-```
-
-That returns **400** with the message that no subscription exists for that tenant.
+---
 
 ## Tests
 
@@ -378,18 +361,12 @@ That returns **400** with the message that no subscription exists for that tenan
 ./mvnw test
 ```
 
-`DemoApplicationTests` checks that the Spring context loads. The quota examples above are the behavioral check for this version.
+`DemoApplicationTests` asserts the Spring context loads. The quota scenarios above are the behavioral contract for this version.
 
-## Configuration reference
+---
 
-| Property | Role |
-|---|---|
-| `server.port` | HTTP port, default `8080` |
-| `spring.datasource.*` | PostgreSQL connection |
-| `spring.jpa.hibernate.ddl-auto` | `update` so Hibernate aligns tables with the entities |
-| `spring.jpa.show-sql` | Prints SQL while you are developing |
-| `spring.autoconfigure.exclude` | Disables Redis vector-store auto-configuration |
+## Scope
 
-## Scope of this version
+**Built:** tenant registration, plan assignment, usage recording, and the `429` quota response.
 
-Registration, plan assignment, usage recording, and the 429 quota response are implemented. The running path identifies the tenant with `tenantId` on the request. `TenantContext` is ready for a later filter that would resolve the tenant from the call itself.
+**Not yet:** tenant resolution from the request (a filter to populate `TenantContext`), plan management endpoints, usage rollups, billing/invoicing, and a real migration story. The seams are in place — `TenantContext` is ready for the filter, and the services are the right place to extend the rules.
