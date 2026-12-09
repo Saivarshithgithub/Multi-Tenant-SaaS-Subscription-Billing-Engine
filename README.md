@@ -346,3 +346,6 @@ spring.autoconfigure.exclude=org.springframework.ai.vectorstore.redis.autoconfig
 **Built:** tenant registration, plan assignment, usage recording, and the `429` quota response.
 
 **Not yet:** tenant resolution from the request (a filter to populate `TenantContext`), plan management endpoints, usage rollups, billing/invoicing, and a real migration story. The seams are in place — `TenantContext` is ready for the filter, and the services are the right place to extend the rules.
+
+
+updated the readme file
